@@ -163,7 +163,7 @@
     }
     render(N, px, t) {
       const gl = this.gl, c = this.c;
-      px = Math.max(64, Math.min(1400, Math.round(px)));
+      px = Math.max(64, Math.min(820, Math.round(px)));
       if (c.width !== px) { c.width = c.height = px; }
       gl.viewport(0, 0, px, px);
       gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
