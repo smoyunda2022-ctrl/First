@@ -44,6 +44,52 @@
     return out;
   }
 
+  /* ---------- Görsel cila: önceden çizilen ışık sprite'ları (her karede gradyan üretilmez) ---------- */
+  const glowCache = new Map();
+  function glowDot(color) {
+    let c = glowCache.get(color);
+    if (c) return c;
+    c = document.createElement('canvas');
+    c.width = c.height = 32;
+    const x = c.getContext('2d'), g = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.22, color);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 32, 32);
+    /* Kenarı tamamen saydam yap: renk tonu gradyanın son durağında kalmasın */
+    x.globalCompositeOperation = 'destination-in';
+    const m = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+    m.addColorStop(0, 'rgba(0,0,0,1)'); m.addColorStop(0.55, 'rgba(0,0,0,.45)'); m.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = m; x.fillRect(0, 0, 32, 32);
+    glowCache.set(color, c);
+    return c;
+  }
+  /* Dört köşeli parıltı yıldızı */
+  function sparklePath(ctx, x, y, r, rot) {
+    const c = Math.cos(rot), s = Math.sin(rot), q = r * 0.22;
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4, rr0 = k % 2 ? q : r;
+      const px = Math.cos(a) * rr0, py = Math.sin(a) * rr0;
+      const X = x + px * c - py * s, Y = y + px * s + py * c;
+      if (k) ctx.lineTo(X, Y); else ctx.moveTo(X, Y);
+    }
+    ctx.closePath();
+  }
+  function spriteCanvas(w, h, draw) {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    draw(c.getContext('2d'), w, h);
+    return c;
+  }
+  /* Monitör camı: köşe kararması ve tarama çizgileri */
+  const VIGNETTE = typeof document !== 'undefined' ? spriteCanvas(128, 128, (x, w) => {
+    const g = x.createRadialGradient(w / 2, w / 2, w * 0.3, w / 2, w / 2, w * 0.72);
+    g.addColorStop(0, 'rgba(2,6,23,0)'); g.addColorStop(1, 'rgba(2,6,23,.55)');
+    x.fillStyle = g; x.fillRect(0, 0, w, w);
+  }) : null;
+  const frac = v => v - Math.floor(v);
+
   function bottlePath(ctx, skin, x, y, w, h) {
     const cx = x + w / 2;
     if (skin === 'kapsul') { rr(ctx, x + w * 0.1, y + h * 0.04, w * 0.8, h * 0.92, w * 0.4); return; }
@@ -105,9 +151,41 @@
     ctx.lineTo(x - 2, y + h + 2);
     ctx.closePath();
     ctx.fill();
+    /* Sıvı yüzeyi: ince parlak çizgi */
+    ctx.strokeStyle = 'rgba(255,255,255,.45)'; ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, ly + wave + 1);
+    ctx.quadraticCurveTo(x + w / 2, ly - wave * 1.5 + 1, x + w, ly + wave + 1);
+    ctx.stroke();
+    /* Bantta dolan şişede kabarcıklar yükselir */
+    if (o.t && !o.calm && level > 0.18) {
+      ctx.fillStyle = 'rgba(255,255,255,.55)';
+      const depth = (y + h) - ly;
+      for (let k = 0; k < 3; k++) {
+        const ph = frac(o.t * (0.45 + k * 0.12) + k / 3 + b.id * 0.37);
+        const bx = x + w * (0.3 + 0.4 * frac(Math.sin(b.id * 12.9 + k * 7.1) * 43758.5)) + Math.sin(o.t * 3 + k * 2) * 1.2;
+        const byy = y + h - 3 - ph * (depth - 4);
+        ctx.globalAlpha = 0.25 + (1 - ph) * 0.5;
+        ctx.beginPath(); ctx.arc(bx, byy, 0.8 + k * 0.35 + ph * 0.6, 0, 7); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
     ctx.fillStyle = 'rgba(255,255,255,.3)';
     ctx.fillRect(x + w * 0.2, y + h * 0.3, w * 0.09, h * 0.5);
+    /* Cam parlaması: sağ kenarda ince kavisli yansıma */
+    ctx.strokeStyle = 'rgba(255,255,255,.28)'; ctx.lineWidth = Math.max(1, w * 0.05); ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(x + w * 0.76, y + h * 0.42); ctx.quadraticCurveTo(x + w * 0.82, y + h * 0.62, x + w * 0.74, y + h * 0.84); ctx.stroke();
+    ctx.lineCap = 'butt';
     ctx.restore();
+    /* Dolmak üzere olan şişe parlayarak "neredeyse tamam" der */
+    if (o.t && !o.calm && fill >= 0.8 && !b.wild) {
+      const p = (Math.sin(o.t * 9 + b.id) + 1) / 2;
+      bottlePath(ctx, skin, x, y, w, h);
+      ctx.strokeStyle = shade(base, 0.3); ctx.globalAlpha = 0.25 + p * 0.3; ctx.lineWidth = 6;
+      ctx.stroke();
+      ctx.globalAlpha = 1; ctx.strokeStyle = shade(base, 0.55); ctx.lineWidth = 2;
+      ctx.stroke();
+    }
     bottlePath(ctx, skin, x, y, w, h);
     ctx.lineWidth = 1.6;
     ctx.strokeStyle = skin === 'altin' ? '#fbbf24' : skin === 'kristal' ? '#67e8f9' : 'rgba(255,255,255,.85)';
@@ -199,6 +277,49 @@
       this.dangerGrad = null;
       this._lastDangerH = 0;
       this._initGlowSprite();
+      /* Arka planda süzülen ışık zerrecikleri */
+      this.motes = [];
+      for (let i = 0; i < 22; i++) this.motes.push({ x: Math.random() * W, y: Math.random() * 640, r: 5 + Math.random() * 14, v: 4 + Math.random() * 10, ph: Math.random() * 6.28, c: i % 3 === 0 ? '#5eead4' : i % 3 === 1 ? '#60a5fa' : '#a7f3d0', a: 0.08 + Math.random() * 0.14 });
+    }
+
+    /* Altın / beyaz parıltı yıldızları */
+    stars(x, y, n, spread, color) {
+      if (this.opts.calm) n = Math.ceil(n / 3);
+      for (let i = 0; i < n; i++) {
+        const t = Math.random() * 6.28, v = (0.3 + Math.random()) * (spread || 70);
+        this.spawn({ k: 'star', x, y, vx: Math.cos(t) * v, vy: Math.sin(t) * v - 20, rot: Math.random() * 3, vr: (Math.random() - 0.5) * 6, size: 3 + Math.random() * 4, color: color || '#fde68a', age: 0, life: 0.6 + Math.random() * 0.4 });
+      }
+    }
+
+    /* Sahne arkası: monitör arkasında yumuşak ışık, süzülen zerrecikler, iyileşmede dönen ışınlar */
+    drawAmbient(ctx, dt) {
+      const calm = this.opts.calm, a = this.art;
+      ctx.save();
+      /* Monitör arkasındaki yumuşak ışık CSS'te (.g-stage) çizilir: her karede büyük alan boyanmaz */
+      ctx.globalCompositeOperation = 'lighter';
+      for (const m of this.motes) {
+        if (!calm) {
+          m.y -= m.v * dt;
+          m.x += Math.sin(this.t * 0.6 + m.ph) * 6 * dt;
+          if (m.y < -20) { m.y = this.H + 20; m.x = Math.random() * W; }
+        }
+        ctx.globalAlpha = m.a * (0.7 + Math.sin(this.t * 1.7 + m.ph) * 0.3);
+        ctx.drawImage(glowDot(m.c), m.x - m.r, m.y - m.r, m.r * 2, m.r * 2);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      /* İyileşme: resmin arkasından dönen ışınlar */
+      if (this.winT !== null && this.winT < 3.2) {
+        const k = Math.min(1, this.winT / 0.5) * Math.min(1, (3.2 - this.winT) / 0.8);
+        const cx = a.x + a.s / 2, cy = a.y + a.s / 2, R = a.s * 1.15;
+        ctx.translate(cx, cy); ctx.rotate(this.t * 0.5);
+        const g = ctx.createRadialGradient(0, 0, a.s * 0.2, 0, 0, R);
+        g.addColorStop(0, 'rgba(253,224,71,.55)'); g.addColorStop(1, 'rgba(253,224,71,0)');
+        ctx.fillStyle = g; ctx.globalAlpha = k * (calm ? 0.3 : 0.6);
+        ctx.beginPath();
+        for (let i = 0; i < 12; i++) { const t0 = i * Math.PI / 6; ctx.moveTo(0, 0); ctx.arc(0, 0, R, t0, t0 + Math.PI / 14); ctx.closePath(); }
+        ctx.fill();
+      }
+      ctx.restore();
     }
 
     setGame(game, world) {
@@ -210,6 +331,7 @@
       this.pour.clear();
       this.winT = null;
       this.coachCell = null;
+      this.milestone = 0; this.msFlash = 0;
       this.cellGlow.clear(); this.edgeWave = null; this.bossBanner = null; this.introT = null; this.finaleT = null; this.dangerLevel = 0; this.reliefT = 0;
       /* Renk takibi: her rengin başlangıç miktarı */
       this.colorTotals = new Float64Array(16);
@@ -261,6 +383,51 @@
       const bw = cell * g.boardW, top = this.beltY + beltH + gap + 2;
       const by = top + Math.max(0, (H - top - cell * rows - 6) / 2);
       this.board = { x: (W - bw) / 2, y: by, cell, w: bw, h: cell * rows };
+    }
+
+    /* Monitör gövdesi: boyut değişince bir kez çizilir (gölge bulanıklığı her karede hesaplanmaz) */
+    bezelLayer(fx, fy, fw, fh) {
+      const m = 20, k = this.scale, key = fw + 'x' + fh + '@' + k;
+      if (this._bezel && this._bezel.key === key) return this._bezel;
+      const c = document.createElement('canvas');
+      c.width = Math.ceil((fw + m * 2) * k); c.height = Math.ceil((fh + m * 2) * k);
+      const x = c.getContext('2d');
+      x.scale(c.width / (fw + m * 2), c.height / (fh + m * 2));
+      x.translate(m, m);
+      const a = this.art, ox = a.x - fx, oy = a.y - fy;
+      x.shadowColor = 'rgba(0,0,0,.45)'; x.shadowBlur = 12 * k; x.shadowOffsetY = 4 * k;
+      const fg = x.createLinearGradient(0, 0, 0, fh);
+      fg.addColorStop(0, '#f8fafc'); fg.addColorStop(0.08, '#e2e8f0'); fg.addColorStop(0.55, '#b6c2d1'); fg.addColorStop(1, '#7c8a9e');
+      x.fillStyle = fg; rr(x, 0, 0, fw, fh, 12); x.fill();
+      x.shadowColor = 'transparent'; x.shadowBlur = 0; x.shadowOffsetY = 0;
+      x.strokeStyle = 'rgba(255,255,255,.75)'; x.lineWidth = 1;
+      rr(x, 0.5, 0.5, fw - 1, fh - 1, 12); x.stroke();
+      for (const [sx, sy] of [[6, fh - 6], [fw - 6, fh - 6]]) {
+        x.fillStyle = '#64748b'; x.beginPath(); x.arc(sx, sy, 2.2, 0, 7); x.fill();
+        x.strokeStyle = '#e2e8f0'; x.lineWidth = 0.8; x.beginPath(); x.moveTo(sx - 1.4, sy - 1.4); x.lineTo(sx + 1.4, sy + 1.4); x.stroke();
+      }
+      x.fillStyle = '#334155'; x.beginPath(); x.arc(fw - 8, 7, 2.8, 0, 7); x.fill();
+      x.fillStyle = '#0b1220'; rr(x, ox - 2, oy - 15, a.s + 4, a.s + 17, 7); x.fill();
+      this._bezel = { c, m, key };
+      return this._bezel;
+    }
+
+    /* Monitör camı katmanı: boyut değişince bir kez üretilir */
+    glassLayer() {
+      if (!VIGNETTE || !this.art) return null;
+      const px = Math.max(64, Math.round(this.art.s * this.scale));
+      if (this._glass && this._glass.width === px) return this._glass;
+      const c = document.createElement('canvas');
+      c.width = c.height = px;
+      const x = c.getContext('2d'), k = px / this.art.s;
+      x.fillStyle = 'rgba(0,0,0,.075)';
+      for (let y = 2 * k; y < px; y += 3 * k) x.fillRect(0, Math.round(y), px, Math.max(1, Math.round(k * 0.8)));
+      x.drawImage(VIGNETTE, 0, 0, px, px);
+      const gl = x.createLinearGradient(0, 0, px * 0.6, px * 0.6);
+      gl.addColorStop(0, 'rgba(255,255,255,.10)'); gl.addColorStop(0.45, 'rgba(255,255,255,.03)'); gl.addColorStop(0.46, 'rgba(255,255,255,0)');
+      x.fillStyle = gl; x.fillRect(0, 0, px, px);
+      this._glass = c;
+      return c;
     }
 
     cellRect(i) {
@@ -352,7 +519,7 @@
           this.pour.set(ev.b, { t: this.t, color: PAL[ev.color].hex });
           break;
         }
-        case 'gem': { const s = this.artToScreen(ev.x, ev.y); this.burst(s.x, s.y, '#fde047', 6, 75); this.floatText(s.x, s.y, '+💛', '#fde047', 12); break; }
+        case 'gem': { const s = this.artToScreen(ev.x, ev.y); this.burst(s.x, s.y, '#fde047', 6, 75); this.stars(s.x, s.y, 2, 50, '#fef08a'); this.floatText(s.x, s.y, '+💛', '#fde047', 12); break; }
         case 'done': {
           const x = this.beltScreenX(ev.x), y = this.beltY + this.beltH / 2;
           const col = ev.wild ? '#a7f3d0' : PAL[ev.color].hex;
@@ -362,6 +529,9 @@
           /* Kapak kapanır, şişe parlayarak yukarı uçar */
           this.spawn({ k: 'bottle', x, y, sx: x, sy: y, age: 0, life: calm ? 0.25 : 0.65, b: { id: 0, color: ev.color || 1, wild: ev.wild, cap: 1, fill: 1 } });
           this.floatText(x, y - 20, '+' + ev.pts, '#fff', 15);
+          /* Tamamlanan şişenin üstünde kısa bir ışık sütunu ve parıltılar */
+          if (!calm) this.spawn({ k: 'beam', x, y, color: col, age: 0, life: 0.5, w: 26 * mult });
+          this.stars(x, y - 8, Math.round(4 * mult), 80 * mult, c >= 5 ? '#fbcfe8' : '#fde68a');
           /* Kombo yazısı tektir: yenisi eskisinin yerine geçer, üst üste binmez */
           if (c > 1) {
             this.texts = this.texts.filter(t => !t.combo);
@@ -387,6 +557,7 @@
           this.ring(x, y, '#fff', 68);
           this.ring(x, y, col, 96);
           this.floatText(x, y - 24, 'BİRLEŞTİ!', '#fff', 16);
+          this.stars(x, y, 8, 120, '#fff');
           if (!calm) for (const d of [-42, 42]) this.spawn({ k: 'ghost', x: x + d, y, sx: x + d, tx: x, age: 0, life: 0.24, b: { id: 0, color: ev.color, cap: 1, fill: 1 } });
           this.flash = Math.max(this.flash, calm ? 0.04 : 0.14);
           break;
@@ -422,6 +593,7 @@
           this.spawn({ k: 'keySpin', x: cx, y: cy, age: 0, life: 0.45 });
           this.burst(cx, cy, '#fde047', 12, 85);
           this.ring(cx, cy, '#fde047', 34);
+          this.stars(cx, cy, 5, 70, '#fde047');
           break;
         }
         case 'thaw': case 'evict': { const r = this.cellRect(ev.cell); this.burst(r.x + r.w / 2, r.y + r.h / 2, '#fde047', 12, 90); this.ring(r.x + r.w / 2, r.y + r.h / 2, '#fde047', 34); break; }
@@ -434,7 +606,7 @@
           this.spawn({ k: 'spark', x: s.x, y: s.y, vx: (s.x - cx) * 3, vy: (s.y - cy) * 3, life: 0.55, age: 0, size: 2.4, color: PAL[ev.color].hex });
           break;
         }
-        case 'bomb': { const s = this.artToScreen(ev.x, ev.y); this.ring(s.x, s.y, '#fde047', 90); this.ring(s.x, s.y, '#fff', 60); this.burst(s.x, s.y, '#fde047', 28, 190); this.shake = calm ? 0 : 8; this.flash = calm ? 0.12 : 0.45; break; }
+        case 'bomb': { const s = this.artToScreen(ev.x, ev.y); this.ring(s.x, s.y, '#fde047', 90); this.ring(s.x, s.y, '#fff', 60); this.burst(s.x, s.y, '#fde047', 28, 190); this.stars(s.x, s.y, 10, 160, '#fff7ae'); this.shake = calm ? 0 : 8; this.flash = calm ? 0.12 : 0.45; break; }
         case 'rock': { const s = this.artToScreen(ev.x, ev.y); this.spawn({ k: 'shard', x: s.x, y: s.y, vx: (Math.random() - 0.5) * 95, vy: -30 - Math.random() * 60, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 10, size: 3.2, color: '#94a3b8', age: 0, life: 0.65 }); break; }
         case 'crumble': this.shake = calm ? 0 : Math.max(this.shake, 2.5); break;
         case 'urgentSave': { const r = this.cellRect(ev.cell); this.burst(r.x + r.w / 2, r.y + r.h / 2, '#fb923c', 18, 115); this.ring(r.x + r.w / 2, r.y + r.h / 2, '#fde047', 44); this.floatText(r.x + r.w / 2, r.y - 4, 'ACİL VAKA +15💛', '#fdba74', 14); break; }
@@ -455,6 +627,7 @@
           /* Yükselen kalpçikler ve yeşil artılar */
           for (let i = 0, hn = calm ? 6 : 18; i < hn; i++) this.spawn({ k: 'healIcon', x: this.art.x + Math.random() * this.art.s, y: this.art.y + this.art.s * (0.4 + Math.random() * 0.6), vx: (Math.random() - 0.5) * 18, vy: -38 - Math.random() * 42, size: 8 + Math.random() * 6, heart: i % 2 === 0, color: i % 2 === 0 ? '#f472b6' : '#34d399', age: 0, life: 1.4 + Math.random() * 0.5 });
           this.confetti(calm ? 24 : 96);
+          for (let i = 0; i < (calm ? 4 : 16); i++) this.stars(this.art.x + Math.random() * this.art.s, this.art.y + Math.random() * this.art.s, 1, 40, i % 2 ? '#fff' : '#a7f3d0');
           const healText = this.floatText(W / 2, cy, 'ŞİFA BULDU!', '#a7f3d0', 32, true);
           if (healText) healText.life = 1.65;
           break;
@@ -465,7 +638,10 @@
 
     updateFx(dt) {
       this.t += dt;
-      if (this.winT !== null) this.winT += dt;
+      if (this.winT !== null) {
+        this.winT += dt;
+        if (!this.opts.calm && this.winT < 2 && Math.random() < dt * 14 && this.art) this.stars(this.art.x + Math.random() * this.art.s, this.art.y + Math.random() * this.art.s, 1, 25, Math.random() < 0.5 ? '#fff' : '#fde68a');
+      }
       if (this.introT !== null) { this.introT += dt; if (this.introT > 0.9) this.introT = null; }
       if (this.finaleT !== null) {
         this.finaleT += dt;
@@ -475,6 +651,21 @@
       if (this.bossBanner) { this.bossBanner.age += dt; if (this.bossBanner.age >= this.bossBanner.life) this.bossBanner = null; }
       if (this.edgeWave) { this.edgeWave.age += dt; if (this.edgeWave.age >= this.edgeWave.life) this.edgeWave = null; }
 
+      /* İyileşme kilometre taşları: %25, %50, %75 */
+      {
+        const gg = this.g, healed = gg.sandTotal ? 1 - gg.sandLeft / gg.sandTotal : 0;
+        const ms = healed >= 0.75 ? 3 : healed >= 0.5 ? 2 : healed >= 0.25 ? 1 : 0;
+        if (ms > (this.milestone || 0) && !gg.over && this.art) {
+          this.milestone = ms;
+          this.msFlash = 1;
+          const cx = W / 2, cy = this.art.y + this.art.s * 0.62;
+          const t = this.floatText(cx, cy, `%${ms * 25} İYİLEŞTİ`, '#86efac', 20, true);
+          if (t) t.life = 1.3;
+          this.ring(cx, this.art.y + this.art.s / 2, '#4ade80', this.art.s * 0.7);
+          this.stars(cx, cy, 6, 110, '#bbf7d0');
+        } else if (ms < (this.milestone || 0)) this.milestone = ms; /* geri alındıysa */
+        if (this.msFlash > 0) this.msFlash = Math.max(0, this.msFlash - dt * 1.6);
+      }
       /* Bant doldukça kırmızı nabız yavaşça artar, boşalınca yeşil bir "nefes" ile söner */
       const g = this.g;
       const ratio = g.beltCap ? g.belt.length / g.beltCap : 0;
@@ -506,9 +697,10 @@
         } else if (p.k === 'healIcon') {
           p.x += p.vx * dt + Math.sin(this.t * 4 + i) * 10 * dt;
           p.y += p.vy * dt;
-        } else if (p.k !== 'curtainSlide' && p.k !== 'keySpin') {
+        } else if (p.k !== 'curtainSlide' && p.k !== 'keySpin' && p.k !== 'beam') {
           p.x += p.vx * dt; p.y += p.vy * dt;
           if (p.k === 'spark') p.vy += 260 * dt;
+          if (p.k === 'star') { p.rot += p.vr * dt; p.vx *= 1 - dt * 2.2; p.vy = p.vy * (1 - dt * 2.2) + 40 * dt; }
           if (p.k === 'conf') { p.rot += p.vr * dt; p.vx += Math.sin(this.t * 3 + i) * 12 * dt; }
         }
       }
@@ -546,21 +738,47 @@
     drawArt(ctx) {
       const g = this.g, a = this.art, grid = g.grid, px = this.px, n = grid.length;
       const twinkle = Math.floor(this.t * 6);
+      const glints = this._glints || (this._glints = []);
+      glints.length = 0;
       for (let i = 0; i < n; i++) {
         const v = grid[i];
         if (!v) { px[i] = 0; continue; }
-        px[i] = (v & GEM) && ((i + twinkle) % 7 === 0) ? 0xffffffff : LUT[v];
+        if ((v & GEM) && ((i + twinkle) % 7 === 0)) { px[i] = 0xffffffff; if (glints.length < 7 && (i * 13 + twinkle) % 5 === 0) glints.push(i); }
+        else px[i] = LUT[v];
       }
       this.octx.putImageData(this.img, 0, 0);
 
       ctx.save();
       const fx = a.x - 7, fy = a.y - 20, fw = a.s + 14, fh = a.s + 26;
-      ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 12; ctx.shadowOffsetY = 4;
-      const fg = ctx.createLinearGradient(0, fy, 0, fy + fh);
-      fg.addColorStop(0, '#e2e8f0'); fg.addColorStop(1, '#94a3b8');
-      ctx.fillStyle = fg; rr(ctx, fx, fy, fw, fh, 12); ctx.fill();
-      ctx.shadowColor = 'transparent';
-      ctx.fillStyle = '#0b1220'; rr(ctx, a.x - 2, a.y - 15, a.s + 4, a.s + 17, 7); ctx.fill();
+      /* Tıbbi monitör çerçevesi (gölge, metalik gövde, vidalar, ekran) önbellekten tek seferde basılır */
+      const bz = this.bezelLayer(fx, fy, fw, fh);
+      ctx.drawImage(bz.c, fx - bz.m, fy - bz.m, fw + bz.m * 2, fh + bz.m * 2);
+      /* Tehlikede çerçeve kırmızı nabızla parlar */
+      /* Parıltı bulanıklık (shadowBlur) yerine üst üste ince çizgilerle: telefonda çok daha ucuz */
+      const halo3 = (rgb, k) => {
+        for (const [lw, al] of [[9, 0.12], [5, 0.25], [2.2, 0.9]]) {
+          ctx.strokeStyle = `rgba(${rgb},${al * k})`; ctx.lineWidth = lw;
+          rr(ctx, fx, fy, fw, fh, 12); ctx.stroke();
+        }
+      };
+      if (this.dangerLevel > 0.05 && !this.opts.calm) halo3('248,113,113', this.dangerLevel * (0.6 + Math.sin(this.t * 8) * 0.35));
+      if (this.msFlash > 0 && !this.opts.calm) halo3('134,239,172', this.msFlash);
+      /* Durum ışığı: normalde yeşil nabız, bant dolarken kırmızı yanıp söner */
+      {
+        const lx = fx + fw - 8, ly2 = fy + 7;
+        const danger = this.dangerLevel > 0.4;
+        const on = danger ? Math.sin(this.t * 10) > -0.2 : true;
+        const beat = (this.t * 1.25) % 1, glow = danger ? 1 : beat < 0.12 ? 1 : beat < 0.3 ? 0.5 : 0.25;
+        const lc = danger ? '#f87171' : '#4ade80';
+        if (on) {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = glow;
+          ctx.drawImage(glowDot(lc), lx - 8, ly2 - 8, 16, 16);
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = lc; ctx.beginPath(); ctx.arc(lx, ly2, 1.9, 0, 7); ctx.fill();
+        }
+      }
 
       /* Renk takibi: her rengin ne kadar kaldığı küçük çubuklarla görünür */
       const ey = a.y - 12;
@@ -621,6 +839,36 @@
         ctx.fillStyle = `rgba(250,204,21,${0.1 + Math.sin(this.t * 7) * 0.05})`;
         ctx.fillRect(a.x, a.y, a.s, a.s);
       }
+      /* Mücevher kumu: küçük parıltı yıldızları */
+      if (glints.length) {
+        ctx.globalCompositeOperation = 'lighter';
+        const cs = a.s / g.N;
+        for (const i of glints) {
+          const gx = a.x + (i % g.N + 0.5) * cs, gy = a.y + (Math.floor(i / g.N) + 0.5) * cs, gr = Math.max(3, cs * 2.4);
+          ctx.globalAlpha = 0.8;
+          ctx.drawImage(glowDot('#fde047'), gx - gr, gy - gr, gr * 2, gr * 2);
+          ctx.fillStyle = '#fff';
+          sparklePath(ctx, gx, gy, gr * 0.9, this.t * 2 + i);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        ctx.globalCompositeOperation = 'source-over';
+      }
+      /* Cam efekti: tarama çizgileri, köşe kararması ve üst parlama tek katmanda önceden çizilir */
+      const glass = this.glassLayer();
+      if (glass) ctx.drawImage(glass, a.x, a.y, a.s, a.s);
+      if (!this.opts.calm) {
+        /* Ara sıra camın üstünden bir ışık yansıması geçer (yalnızca bant genişliğinde çizilir) */
+        const cyc = (this.t % 7) / 7;
+        if (cyc < 0.3) {
+          const sx = a.x - a.s * 0.3 + (cyc / 0.3) * a.s * 1.6, bw3 = 46;
+          const sw = ctx.createLinearGradient(sx - bw3, 0, sx + bw3, 0);
+          sw.addColorStop(0, 'rgba(255,255,255,0)'); sw.addColorStop(0.5, 'rgba(255,255,255,.12)'); sw.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = sw;
+          ctx.beginPath(); ctx.moveTo(sx - bw3, a.y); ctx.lineTo(sx + bw3, a.y); ctx.lineTo(sx + bw3 - a.s * 0.35, a.y + a.s); ctx.lineTo(sx - bw3 - a.s * 0.35, a.y + a.s); ctx.closePath();
+          ctx.fill();
+        }
+      }
       ctx.restore();
       ctx.restore();
     }
@@ -631,7 +879,10 @@
       ctx.save();
       const by = y + 6, bh = h - 10;
       const bx = a.x - 7, bw = a.s + 14;
-      ctx.fillStyle = '#1e293b'; rr(ctx, bx, by - 3, bw, bh + 6, 12); ctx.fill();
+      const fr = ctx.createLinearGradient(0, by - 3, 0, by + bh + 3);
+      fr.addColorStop(0, '#334155'); fr.addColorStop(0.5, '#1e293b'); fr.addColorStop(1, '#0f172a');
+      ctx.fillStyle = fr; rr(ctx, bx, by - 3, bw, bh + 6, 12); ctx.fill();
+      ctx.strokeStyle = 'rgba(148,163,184,.35)'; ctx.lineWidth = 1; rr(ctx, bx + 0.5, by - 2.5, bw - 1, bh + 5, 12); ctx.stroke();
       ctx.save();
       rr(ctx, bx + 2, by, bw - 4, bh, 10); ctx.clip();
       const grad = ctx.createLinearGradient(0, by, 0, by + bh);
@@ -642,7 +893,18 @@
       for (let x = bx - 22 + off; x < bx + bw; x += 22) { ctx.beginPath(); ctx.moveTo(x, by); ctx.lineTo(x + 10, by); ctx.lineTo(x + 18, by + bh / 2); ctx.lineTo(x + 10, by + bh); ctx.lineTo(x, by + bh); ctx.lineTo(x + 8, by + bh / 2); ctx.closePath(); ctx.fill(); }
       if (danger) { ctx.fillStyle = `rgba(239,68,68,${0.14 + Math.sin(this.t * 8) * 0.1})`; ctx.fillRect(bx, by, bw, bh); }
       if (this.evictMode) { ctx.fillStyle = `rgba(250,204,21,${0.2 + Math.sin(this.t * 7) * 0.1})`; ctx.fillRect(bx, by, bw, bh); }
+      /* Bandın üst ve alt kenarında hafif gölge: derinlik hissi */
+      const sh = ctx.createLinearGradient(0, by, 0, by + bh);
+      sh.addColorStop(0, 'rgba(2,6,23,.45)'); sh.addColorStop(0.18, 'rgba(2,6,23,0)'); sh.addColorStop(0.82, 'rgba(2,6,23,0)'); sh.addColorStop(1, 'rgba(2,6,23,.5)');
+      ctx.fillStyle = sh; ctx.fillRect(bx, by, bw, bh);
       const bh2 = 42, bw2 = 30;
+      /* Şişelerin bant üstündeki gölgeleri */
+      ctx.fillStyle = 'rgba(2,6,23,.35)';
+      for (const b of g.belt) {
+        if (this.flying.has(b.id)) continue;
+        const x = this.beltScreenX(g.beltX(b));
+        ctx.beginPath(); ctx.ellipse(x + 2, by + (bh + bh2) / 2 - 1, bw2 * 0.42, 3.2, 0, 0, 7); ctx.fill();
+      }
       for (const b of g.belt) {
         if (this.flying.has(b.id)) continue;
         const vx = g.beltX(b);
@@ -650,7 +912,7 @@
         for (const shift of [-VIEW, 0, VIEW]) {
           const x = this.beltScreenX(vx + shift);
           if (x < bx - bw2 || x > bx + bw + bw2) continue;
-          drawBottle(ctx, x - bw2 / 2, by + (bh - bh2) / 2, bw2, bh2, b, { skin: o.skin, colorblind: o.colorblind, t: this.t, wave: 1 + recent * 2.4 });
+          drawBottle(ctx, x - bw2 / 2, by + (bh - bh2) / 2, bw2, bh2, b, { skin: o.skin, colorblind: o.colorblind, t: this.t, wave: 1 + recent * 2.4, calm: o.calm });
           /* Kalan miktar okunaklı olsun: kalın, çerçeveli, daha büyük yazı */
           ctx.font = '900 11px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
           ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(2,6,23,.9)'; ctx.fillStyle = '#fff';
@@ -661,6 +923,27 @@
         }
       }
       ctx.restore();
+      /* Bant uçlarında dönen metal silindirler */
+      for (const side of [0, 1]) {
+        const rw = 11, rx = side ? bx + bw - rw - 1 : bx + 1;
+        const cg = ctx.createLinearGradient(rx, 0, rx + rw, 0);
+        cg.addColorStop(0, side ? '#94a3b8' : '#475569'); cg.addColorStop(0.45, '#e2e8f0'); cg.addColorStop(1, side ? '#475569' : '#94a3b8');
+        ctx.fillStyle = cg; rr(ctx, rx, by - 2, rw, bh + 4, 5); ctx.fill();
+        ctx.save(); rr(ctx, rx, by - 2, rw, bh + 4, 5); ctx.clip();
+        ctx.strokeStyle = 'rgba(15,23,42,.35)'; ctx.lineWidth = 1.2;
+        const so = (g.phase * a.s * 0.9) % 7;
+        for (let yy = by - 9 + so; yy < by + bh + 4; yy += 7) { ctx.beginPath(); ctx.moveTo(rx, yy); ctx.lineTo(rx + rw, yy + 2); ctx.stroke(); }
+        ctx.restore();
+        /* Uyarı lambası */
+        const warnOn = danger && Math.sin(this.t * 10 + side * 3) > 0;
+        const lc = warnOn ? '#f87171' : '#5eead4';
+        const lx = rx + rw / 2, ly = by + bh / 2;
+        ctx.fillStyle = '#0f172a'; ctx.beginPath(); ctx.arc(lx, ly, 3.2, 0, 7); ctx.fill();
+        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = warnOn ? 1 : 0.45 + Math.sin(this.t * 2 + side) * 0.15;
+        ctx.drawImage(glowDot(lc), lx - 9, ly - 9, 18, 18);
+        ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+        ctx.fillStyle = lc; ctx.beginPath(); ctx.arc(lx, ly, 1.8, 0, 7); ctx.fill();
+      }
       /* Kum, resmin altından şişeye ince bir akış halinde dökülür */
       if (!o.calm) for (const b of g.belt) {
         const pr = this.pour.get(b.id);
@@ -698,8 +981,12 @@
     drawBoard(ctx) {
       const g = this.g, B = this.board, o = this.opts, cell = B.cell;
       ctx.save();
-      ctx.fillStyle = 'rgba(15,23,42,.55)';
+      const pg = ctx.createLinearGradient(0, B.y - 5, 0, B.y + B.h + 5);
+      pg.addColorStop(0, 'rgba(30,58,90,.62)'); pg.addColorStop(1, 'rgba(11,18,32,.62)');
+      ctx.fillStyle = pg;
       rr(ctx, B.x - 5, B.y - 5, B.w + 10, B.h + 10, 12); ctx.fill();
+      ctx.strokeStyle = 'rgba(94,234,212,.14)'; ctx.lineWidth = 1;
+      rr(ctx, B.x - 4.5, B.y - 4.5, B.w + 9, B.h + 9, 12); ctx.stroke();
       ctx.fillStyle = 'rgba(74,222,128,.75)';
       rr(ctx, B.x + 4, B.y - 5, B.w - 8, 2.5, 1.2); ctx.fill();
       for (let i = 0; i < g.board.length; i++) {
@@ -770,7 +1057,11 @@
         }
         ctx.globalAlpha = open || v.frozen ? 1 : 0.62;
         const dropY = this.introT !== null && !o.calm ? Math.min(0, (1 - Math.min(1, Math.max(0, (this.introT - i * 0.025) / 0.28))) * -28) : 0;
-        drawBottle(ctx, r.x + (r.w - bw) / 2 + dx, r.y + (r.h - bh) / 2 + dropY, bw, bh, v, { skin: o.skin, colorblind: o.colorblind, preview: true });
+        /* Alınabilir şişeler hafifçe süzülür: "beni seç" der */
+        const bob = open && !g.over && !o.calm ? Math.sin(this.t * 2.6 + i * 0.9) * 1.6 - 0.8 : 0;
+        ctx.fillStyle = 'rgba(2,6,23,.3)';
+        ctx.beginPath(); ctx.ellipse(r.x + r.w / 2 + dx, r.y + (r.h + bh) / 2 - 1, bw * (0.42 - bob * 0.02), 2.6, 0, 0, 7); ctx.fill();
+        drawBottle(ctx, r.x + (r.w - bw) / 2 + dx, r.y + (r.h - bh) / 2 + dropY + bob, bw, bh, v, { skin: o.skin, colorblind: o.colorblind, preview: true });
         ctx.globalAlpha = 1;
         if (!v.hidden && !v.frozen && !v.locked) {
           ctx.font = `800 ${Math.max(8, Math.round(cell * 0.2))}px system-ui,sans-serif`;
@@ -881,6 +1172,13 @@
         ctx.fillStyle = '#0b1a2b';
         rr(ctx, this.art.x, this.art.y, this.art.s, this.art.s, 6); ctx.fill();
         ctx.globalAlpha = 1;
+        /* Monitör açılıyor: parlak tarama çizgisi yukarıdan aşağı iner */
+        if (!this.opts.calm) {
+          const sy = this.art.y + this.art.s * Math.min(1, this.introT / 0.55);
+          const sg = ctx.createLinearGradient(0, sy - 26, 0, sy + 2);
+          sg.addColorStop(0, 'rgba(94,234,212,0)'); sg.addColorStop(1, 'rgba(204,251,241,.85)');
+          ctx.fillStyle = sg; ctx.fillRect(this.art.x, sy - 26, this.art.s, 28);
+        }
       }
       /* Boşalan hücre kısa bir süre parlar */
       for (const [cell, gl] of this.cellGlow) {
@@ -899,8 +1197,13 @@
         const k = 1 - p.age / p.life;
         if (p.k === 'grain') {
           /* Kum ince, renkli bir akıntı gibi şişeye akar */
+          ctx.strokeStyle = p.color; ctx.lineCap = 'round';
+          if (!this.opts.calm) {
+            ctx.globalAlpha = 0.22; ctx.lineWidth = p.size * 2.8;
+            ctx.beginPath(); ctx.moveTo(p.px, p.py); ctx.lineTo(p.x, p.y); ctx.stroke();
+          }
           ctx.globalAlpha = Math.max(0.35, k);
-          ctx.strokeStyle = p.color; ctx.lineWidth = p.size; ctx.lineCap = 'round';
+          ctx.lineWidth = p.size;
           ctx.beginPath(); ctx.moveTo(p.px, p.py); ctx.lineTo(p.x, p.y); ctx.stroke();
           continue;
         }
@@ -925,6 +1228,37 @@
           ctx.restore();
           continue;
         }
+        if (p.k === 'beam') {
+          const hgt = p.y - (this.art.y + this.art.s);
+          ctx.globalAlpha = Math.sin(Math.min(1, p.age / p.life) * Math.PI) * 0.55;
+          const bg2 = ctx.createLinearGradient(0, p.y - hgt, 0, p.y);
+          bg2.addColorStop(0, 'rgba(255,255,255,0)'); bg2.addColorStop(1, p.color);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.fillStyle = bg2; ctx.fillRect(p.x - p.w / 2, p.y - hgt, p.w, hgt);
+          ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.fillRect(p.x - p.w / 8, p.y - hgt, p.w / 4, hgt);
+          ctx.globalCompositeOperation = 'source-over';
+          continue;
+        }
+        if (p.k === 'star') {
+          const sc = Math.sin(Math.min(1, p.age / p.life) * Math.PI);
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = sc * 0.7;
+          const gs = p.size * 4;
+          ctx.drawImage(glowDot(p.color), p.x - gs / 2, p.y - gs / 2, gs, gs);
+          ctx.globalAlpha = sc;
+          ctx.fillStyle = p.color;
+          sparklePath(ctx, p.x, p.y, p.size * (0.6 + sc * 0.6), p.rot);
+          ctx.fill();
+          ctx.globalCompositeOperation = 'source-over';
+          continue;
+        }
+        if (p.k === 'spark' && !this.opts.calm) {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = Math.max(0.15, k) * 0.6;
+          const gs = p.size * 4.5;
+          ctx.drawImage(glowDot(p.color), p.x - gs / 2, p.y - gs / 2, gs, gs);
+          ctx.globalCompositeOperation = 'source-over';
+        }
         if (p.k === 'healIcon') {
           ctx.globalAlpha = Math.min(1, k * 1.8); ctx.fillStyle = p.color;
           ctx.font = `900 ${Math.round(p.size)}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -942,8 +1276,13 @@
       }
       ctx.globalAlpha = 1;
       for (const x of this.rings) {
-        ctx.globalAlpha = 1 - x.age / x.life;
-        ctx.strokeStyle = x.color; ctx.lineWidth = 3;
+        const ka = 1 - x.age / x.life;
+        ctx.strokeStyle = x.color;
+        if (!this.opts.calm) {
+          ctx.globalAlpha = ka * 0.25; ctx.lineWidth = 9;
+          ctx.beginPath(); ctx.arc(x.x, x.y, x.r, 0, 7); ctx.stroke();
+        }
+        ctx.globalAlpha = ka; ctx.lineWidth = 3 * (0.4 + ka * 0.6);
         ctx.beginPath(); ctx.arc(x.x, x.y, x.r, 0, 7); ctx.stroke();
       }
       /* Kombo: ekran kenarında renk dalgası */
@@ -982,11 +1321,21 @@
       for (const x of this.texts) {
         const k = x.age / x.life, pop = k < 0.15 ? 0.6 + (k / 0.15) * 0.55 : 1.15 - Math.min(0.15, k - 0.15);
         ctx.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
-        ctx.font = `900 ${Math.round(x.size * pop)}px system-ui,sans-serif`;
-        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(2,6,23,.75)';
+        const fs = Math.round(x.size * pop);
+        ctx.font = `900 ${fs}px system-ui,sans-serif`;
+        ctx.lineWidth = x.size >= 20 ? 7 : 4; ctx.strokeStyle = x.size >= 20 ? 'rgba(2,6,23,.92)' : 'rgba(2,6,23,.8)';
+        ctx.lineJoin = 'round';
         ctx.strokeText(x.text, x.x, x.y);
-        ctx.fillStyle = x.color;
-        ctx.fillText(x.text, x.x, x.y);
+        if (x.size >= 20 && !this.opts.calm) {
+          /* Büyük yazılar: renkli parıltı ve üstten beyaza dönen gradyan */
+          const tg = ctx.createLinearGradient(0, x.y - fs / 2, 0, x.y + fs / 2);
+          tg.addColorStop(0, '#fff'); tg.addColorStop(0.45, x.color); tg.addColorStop(1, shade(x.color.length === 7 ? x.color : '#fde047', -0.42));
+          ctx.fillStyle = tg;
+          ctx.fillText(x.text, x.x, x.y);
+        } else {
+          ctx.fillStyle = x.color;
+          ctx.fillText(x.text, x.x, x.y);
+        }
       }
       ctx.globalAlpha = 1;
     }
@@ -999,6 +1348,7 @@
       ctx.setTransform(this.scale, 0, 0, this.scale, this.ox * this.scale, 0);
       ctx.clearRect(-this.ox, 0, W + this.ox * 2, this.H);
       ctx.save();
+      this.drawAmbient(ctx, dt);
       if (this.shake > 0) ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
       this.drawArt(ctx);
       this.drawBelt(ctx);

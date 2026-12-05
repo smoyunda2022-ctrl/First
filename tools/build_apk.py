@@ -27,6 +27,44 @@ CHUNK = 1024 * 1024
 STORE_EXT = ('.arsc', '.png', '.jpg', '.ogg', '.mp3', '.webp')
 
 
+VERSION_CODE = 4
+VERSION_NAME = '1.2.0'
+
+
+def patch_manifest(data, code, name):
+    """İkili AndroidManifest.xml içinde versionCode ve versionName değerlerini değiştirir."""
+    data = bytearray(data)
+    assert struct.unpack_from('<H', data, 8)[0] == 0x0001, 'string pool bekleniyordu'
+    count, _styles, flags, start = struct.unpack_from('<IIII', data, 16)
+    utf8 = bool(flags & 0x100)
+    assert not utf8, 'yalnızca UTF-16 string pool destekleniyor'
+    offs = struct.unpack_from('<%dI' % count, data, 36)
+    strings = []
+    for o in offs:
+        p = 8 + start + o
+        n = struct.unpack_from('<H', data, p)[0]
+        strings.append((p + 2, n, data[p + 2:p + 2 + n * 2].decode('utf-16le')))
+    idx = {s: i for i, (_p, _n, s) in enumerate(strings)}
+    # versionName dizgesi: aynı uzunlukta yeni değer yazılır
+    vn_attr = idx['versionName']
+    vc_attr = idx['versionCode']
+    pool_end = 8 + struct.unpack_from('<I', data, 12)[0]
+    found_code = found_name = False
+    for i in range(pool_end, len(data) - 20, 4):
+        nm = struct.unpack_from('<I', data, i + 4)[0]
+        if nm == vc_attr and data[i + 15] == 0x10:
+            struct.pack_into('<I', data, i + 16, code)
+            found_code = True
+        elif nm == vn_attr and data[i + 15] == 0x03:
+            sidx = struct.unpack_from('<I', data, i + 16)[0]
+            p, n, old = strings[sidx]
+            assert len(name) == n, 'versionName aynı uzunlukta olmalı'
+            data[p:p + n * 2] = name.encode('utf-16le')
+            found_name = True
+    assert found_code and found_name, 'sürüm alanları bulunamadı'
+    return bytes(data)
+
+
 def build_zip(base_apk, game_dir):
     """İmzasız, hizalanmış zip baytları döndürür."""
     src = zipfile.ZipFile(base_apk)
@@ -37,7 +75,10 @@ def build_zip(base_apk, game_dir):
             continue  # eski imza
         if name.startswith('assets/game/'):
             continue  # yenisi aşağıda eklenir
-        entries.append((name, src.read(name), info.compress_type))
+        data = src.read(name)
+        if name == 'AndroidManifest.xml':
+            data = patch_manifest(data, VERSION_CODE, VERSION_NAME)
+        entries.append((name, data, info.compress_type))
     for root, _dirs, files in os.walk(game_dir):
         for f in sorted(files):
             full = os.path.join(root, f)
