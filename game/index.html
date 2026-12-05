@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1a2b">
+<title>Kum Ustası: Şifa Servisi</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<main id="s-login" class="screen">
+  <div class="brand">
+    <div class="logo"><span>✚</span></div>
+    <h1>Kum Ustası</h1>
+    <p>Şifa Servisi</p>
+  </div>
+  <div id="login-list" class="login-list"></div>
+  <button id="login-new" class="btn primary">＋ Yeni Oyuncu</button>
+</main>
+
+<main id="s-home" class="screen">
+  <header id="home-top" class="home-top"></header>
+  <div id="home-body" class="home-body"></div>
+  <nav id="home-nav" class="home-nav"></nav>
+</main>
+
+<main id="s-game" class="screen">
+  <header class="g-top">
+    <button id="g-pause" class="icon-btn" aria-label="Mola">⏸</button>
+    <div class="g-info"><b id="g-title"></b><small id="g-sub"></small></div>
+    <span id="g-streak" class="chip streak"></span>
+    <div class="g-right"><b id="g-score">0</b><small id="g-time"></small></div>
+  </header>
+  <div class="g-progress"><i id="g-left"></i><span id="g-pct"></span></div>
+  <div class="g-stage">
+    <canvas id="cv"></canvas>
+    <div id="g-coach" class="coach"></div>
+  </div>
+  <div id="g-boosters" class="g-boosters"></div>
+</main>
+
+<div id="modals"></div>
+<div id="toasts"></div>
+
+<script src="js/engine.js"></script>
+<script src="js/level-table.js"></script>
+<script src="js/arts-a.js"></script>
+<script src="js/arts-b.js"></script>
+<script src="js/arts-c.js"></script>
+<script src="js/arts-d.js"></script>
+<script src="js/levels.js"></script>
+<script src="js/tips.js"></script>
+<script src="js/story.js"></script>
+<script src="js/hospital.js"></script>
+<script src="js/meta.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/render.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
