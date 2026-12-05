@@ -78,6 +78,109 @@
   /* Boş hücreye düşen gölge: üstünde / solunda kum varsa */
   const SHADOW_A = [0x90, 0x60, 0x34, 0x14];
 
+  /* ---------- Ekran kartında kum (WebGL) ----------
+     Kum ızgarası küçük bir dokuya yüklenir; gölgelendirici her ekran pikselinde:
+     yuvarlak hatlı kum kümeleri, ince taneler, ışık yönüne göre kabartma, gölge ve parıltı hesaplar.
+     WebGL yoksa ya da hata verirse 2B çizime dönülür. */
+  const SAND_VS = 'attribute vec2 p;varying vec2 v;void main(){v=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0.,1.);}';
+  const SAND_FS = [
+    'precision highp float;',
+    'uniform sampler2D T;uniform vec2 N;uniform float t;uniform float G;varying vec2 v;',
+    'float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}',
+    'float o(vec2 u){return texture2D(T,u).a;}',
+    'void main(){',
+    ' vec2 tx=1./N, cf=v*N, c=floor(cf), f=cf-c;',
+    ' float a=o(v);',
+    ' float sh=smoothstep(.36,.62,a);',
+    /* Gölge: ışık sol üstten, kum boşluğa sağ alta gölge düşürür */
+    ' float sd=o(v-vec2(tx.x*.9,tx.y*1.3));',
+    ' float shA=(1.-sh)*sd*.55;',
+    ' if(sh<.003){gl_FragColor=vec4(0.,0.,0.,shA);return;}',
+    ' vec4 nc=texture2D(T,(c+.5)*tx);',
+    ' vec3 col=nc.a>.5?nc.rgb:texture2D(T,v).rgb/max(a,.05);',
+    /* Kabartma: doluluk alanının eğiminden yüzey normali */
+    ' float gx=o(v+vec2(tx.x,0.))-o(v-vec2(tx.x,0.));',
+    ' float gy=o(v+vec2(0.,tx.y))-o(v-vec2(0.,tx.y));',
+    ' float gx2=o(v+vec2(tx.x*2.5,0.))-o(v-vec2(tx.x*2.5,0.));',
+    ' float gy2=o(v+vec2(0.,tx.y*2.5))-o(v-vec2(0.,tx.y*2.5));',
+    ' vec3 n=normalize(vec3(-(gx*.8+gx2*.9),-(gy*.8+gy2*.9),.38));',
+    ' vec3 L=normalize(vec3(-.5,-.75,.55));',
+    ' float d=dot(n,L);',
+    ' float lit=1.04+.62*(d-.57);',
+    ' float sp=pow(max(dot(reflect(-L,n),vec3(0.,0.,1.)),0.),18.)*.45;',
+    /* Taneler: hücre başına GxG tane, tane rengi hücreyle birlikte hareket eder */
+    ' float sd0=dot(nc.rgb,vec3(17.1,31.7,53.3));',
+    ' vec2 gp=floor(f*G), q=fract(f*G)-.5;',
+    ' float r1=h(gp+sd0), r2=h(gp*1.7+sd0+3.1);',
+    ' float bump=1.-dot(q,q)*1.6;',
+    ' float gr=.88+.16*bump+(r1-.5)*.24;',
+    ' if(r2>.93)gr+=.18; else if(r2<.05)gr-=.14;',
+    /* Parıltı: bazı taneler ışığı yakalar */
+    ' float gl=step(.982,h(gp+c*.37+sd0*.11))*pow(max(sin(t*2.6+r1*40.),0.),24.)*(.6+d);',
+    ' float Y=dot(col,vec3(.299,.587,.114));col=clamp(mix(vec3(Y),col,1.22),0.,1.);',
+    ' vec3 outc=col*lit*gr+sp*vec3(1.,.98,.9)+gl*vec3(1.,.97,.85)*1.3;',
+    
+    ' float A=sh+shA*(1.-sh);',
+    ' gl_FragColor=vec4(min(outc,1.)*sh,A);',
+    '}'
+  ].join('\n');
+  class SandGL {
+    constructor() {
+      this.ok = false;
+      try {
+        const c = document.createElement('canvas');
+        const gl = c.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false, preserveDrawingBuffer: false }) || c.getContext('experimental-webgl');
+        if (!gl) return;
+        const sh = (type, src) => { const x = gl.createShader(type); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+        const pr = gl.createProgram();
+        gl.attachShader(pr, sh(gl.VERTEX_SHADER, SAND_VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, SAND_FS));
+        gl.linkProgram(pr);
+        if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+        gl.useProgram(pr);
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        const loc = gl.getAttribLocation(pr, 'p');
+        gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+        this.tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, this.tex);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        this.u = { N: gl.getUniformLocation(pr, 'N'), t: gl.getUniformLocation(pr, 't'), G: gl.getUniformLocation(pr, 'G') };
+        gl.uniform1i(gl.getUniformLocation(pr, 'T'), 0);
+        c.addEventListener('webglcontextlost', e => { e.preventDefault(); this.ok = false; });
+        this.c = c; this.gl = gl; this.texN = 0; this.ok = true;
+      } catch (e) { this.ok = false; }
+    }
+    upload(data, N) {
+      const gl = this.gl;
+      gl.bindTexture(gl.TEXTURE_2D, this.tex);
+      if (this.texN !== N) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, N, N, 0, gl.RGBA, gl.UNSIGNED_BYTE, data); this.texN = N; }
+      else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, N, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    }
+    render(N, px, t) {
+      const gl = this.gl, c = this.c;
+      px = Math.max(64, Math.min(1400, Math.round(px)));
+      if (c.width !== px) { c.width = c.height = px; }
+      gl.viewport(0, 0, px, px);
+      gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.uniform2f(this.u.N, N, N); gl.uniform1f(this.u.t, t);
+      /* Tane boyu ekran pikseline göre: bir tane yaklaşık 2-3 piksel */
+      gl.uniform1f(this.u.G, Math.max(2, Math.min(4, Math.round(px / N / 2.4))));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (gl.getError() !== gl.NO_ERROR) { this.ok = false; return null; }
+      return c;
+    }
+  }
+  let sandGL = null;
+  function getSandGL() {
+    if (sandGL === null) sandGL = typeof document !== 'undefined' ? new SandGL() : { ok: false };
+    return sandGL.ok ? sandGL : null;
+  }
+
   function rr(ctx, x, y, w, h, r) {
     w = Math.max(0, w); h = Math.max(0, h);
     r = Math.max(0, Math.min(r, w / 2, h / 2));
@@ -144,7 +247,7 @@
   /* Monitör camı: köşe kararması ve tarama çizgileri */
   const VIGNETTE = typeof document !== 'undefined' ? spriteCanvas(128, 128, (x, w) => {
     const g = x.createRadialGradient(w / 2, w / 2, w * 0.3, w / 2, w / 2, w * 0.72);
-    g.addColorStop(0, 'rgba(2,6,23,0)'); g.addColorStop(1, 'rgba(2,6,23,.55)');
+    g.addColorStop(0, 'rgba(2,6,23,0)'); g.addColorStop(1, 'rgba(2,6,23,.32)');
     x.fillStyle = g; x.fillRect(0, 0, w, w);
   }) : null;
   const frac = v => v - Math.floor(v);
@@ -875,7 +978,15 @@
         if (v !== prev[i]) { changed = true; prev[i] = v; }
         if ((v & GEM) && ((i + twinkle) % 7 === 0) && glints.length < 7 && (i * 13 + twinkle) % 5 === 0) glints.push(i);
       }
-      if (changed) {
+      const sgl = this.opts.sandHQ !== false ? getSandGL() : null;
+      if (sgl) {
+        if (changed || this._glN !== g.N) {
+          const N = g.N, tex = this._texU32 && this._texU32.length === N * N ? this._texU32 : (this._texU32 = new Uint32Array(N * N));
+          for (let i = 0; i < N * N; i++) tex[i] = LUT[grid[i]];
+          sgl.upload(new Uint8Array(tex.buffer), N);
+          this._glN = N;
+        }
+      } else if (changed) {
         const N = g.N, row = N * K, row4 = row * K;
         /* Her sütunda yüzeyden aşağı kaç tane kum var: yığının içi daha gölgeli */
         const dep = this._dep && this._dep.length === N ? this._dep : (this._dep = new Int16Array(N));
@@ -990,7 +1101,12 @@
       ctx.globalAlpha = 0.17;
       ctx.drawImage(this.fullArt, a.x, a.y, a.s, a.s);
       ctx.globalAlpha = 1;
-      ctx.drawImage(this.off, a.x, a.y, a.s, a.s);
+      const sandCv = sgl ? sgl.render(g.N, a.s * this.scale, this.t) : null;
+      if (sandCv) { ctx.imageSmoothingEnabled = true; ctx.drawImage(sandCv, a.x, a.y, a.s, a.s); ctx.imageSmoothingEnabled = false; }
+      else {
+        if (sgl) this.prevGrid.fill(255); /* WebGL bu karede çizemedi: bir sonraki karede 2B dokuyu yeniden üret */
+        ctx.drawImage(this.off, a.x, a.y, a.s, a.s);
+      }
       if (this.winT !== null) {
         /* Final: hasta alttan üste doğru yeniden canlanır */
         const k = Math.min(1, this.winT / 0.85), e = 1 - Math.pow(1 - k, 2), hh = a.s * e, y0 = a.y + a.s - hh;
@@ -1025,7 +1141,7 @@
       }
       /* Kum yüzeyinde ışığı yakalayıp parlayan taneler */
       const surf = this._surf;
-      if (surf && surf.length && !this.opts.calm) {
+      if (!sandCv && surf && surf.length && !this.opts.calm) {
         const cs = a.s / g.N, tt = this.t;
         ctx.globalCompositeOperation = 'lighter';
         ctx.fillStyle = '#fff';
